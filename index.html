@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="de" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Bereitstellungsraum – Scanner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<link rel="stylesheet" href="assets/css/theme.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="assets/icons/apple-touch-180.png">
+<script>if('serviceWorker' in navigator){ addEventListener('load',()=>navigator.serviceWorker.register('service-worker.js')); }</script>
+<style>
+#fab-qr{position:fixed;right:16px;bottom:18px;z-index:2147483647}
+#fab-gear{position:fixed;right:16px;bottom:86px;z-index:2147483647}
+#fab-pdf{position:fixed;left:16px;bottom:18px;z-index:2147483647}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Bereitstellungsraum – QR-Scanner</h1>
+  <p style="color:var(--muted)">Dieses Build enthält <strong>nur QR-Scannen</strong> (kein Erstellen). Für QR-Erstellung nutze das separate Tool.</p>
+
+  <section class="card">
+    <h2>Lagemeldung <button class="btn __pdf_btn" data-section="Lagemeldung" style="margin-left:.5rem">PDF</button></h2>
+    <div class="row">
+      <div><label>Abschnitt</label><input id="lm_abschnitt"></div>
+      <div><label>Führungsstelle</label><input id="lm_fs"></div>
+      <div style="grid-column:1/2"><label>Einheiten</label><input id="lm_einh"></div>
+      <div style="grid-column:2/2"><label>Uhrzeit</label><input id="lm_time" placeholder="HH:MM"></div>
+      <div style="grid-column:1/3"><label>Lage (Kurztext)</label><textarea id="lm_text" rows="3"></textarea></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Abschlussbericht <button class="btn __pdf_btn" data-section="Abschlussbericht" style="margin-left:.5rem">PDF</button></h2>
+    <div class="row">
+      <div><label>Maßnahmen</label><input id="ab_mass"></div>
+      <div><label>Ergebnis</label><input id="ab_ergebnis"></div>
+      <div style="grid-column:1/3"><label>Bemerkungen</label><textarea id="ab_bem" rows="3"></textarea></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Auftrag <button class="btn __pdf_btn" data-section="Auftrag" style="margin-left:.5rem">PDF</button></h2>
+    <div class="row">
+      <div><label>Von</label><input id="au_von"></div>
+      <div><label>An</label><input id="au_an"></div>
+      <div style="grid-column:1/3"><label>Auftrag (Kurztext)</label><textarea id="au_text" rows="3"></textarea></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3>Fahrzeug (Autofill via QR-Scan)</h3>
+    <div class="row">
+      <div><label>Funkrufname</label><input id="fv_frn" placeholder="wird aus QR gefüllt"></div>
+      <div><label>Typ</label><input id="fv_typ" placeholder="auto aus FRN"></div>
+      <div><label>Kapazität liegend</label><input id="fv_kl" type="number" min="0" value="0"></div>
+      <div><label>Kapazität sitzend</label><input id="fv_ks" type="number" min="0" value="0"></div>
+    </div>
+  </section>
+</div>
+
+<div id="fab-qr"><button id="btn-scan" class="btn-fab" style="width:56px;height:56px;background:var(--accent);color:#fff;font-weight:900;font-size:18px">QR</button></div>
+<div id="fab-gear"><button id="btn-gear" class="btn-fab" style="width:48px;height:48px;background:var(--btn);color:var(--btn-fg);font-weight:900;font-size:18px">⚙️</button></div>
+<div id="fab-pdf"><button id="btn-pdf" class="btn-fab" style="width:52px;height:52px;background:var(--btn);color:var(--btn-fg);font-weight:900;font-size:20px">🖨️</button></div>
+
+<div id="modal"></div>
+
+<script src="assets/js/jsqr.bootstrap.js" defer></script>
+<script>
+(function(){
+  function applyTheme(isDark){
+    document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+    const m=document.querySelector('meta[name="theme-color"]')||(()=>{const x=document.createElement('meta');x.name='theme-color';document.head.appendChild(x);return x;})();
+    m.content=isDark?'#0b1220':'#ffffff';
+  }
+  addEventListener('beforeunload', e=>{ e.preventDefault(); e.returnValue=''; });
+  document.addEventListener('visibilitychange', async()=>{ if(document.visibilityState==='visible'){ try{ if('wakeLock' in navigator){ await navigator.wakeLock.request('screen'); } }catch(_){} }});
+
+  function modal(html){
+    const host=document.getElementById('modal');
+    host.style.display='flex';
+    host.innerHTML = '<div class="inner card"><button class="btn close">Schließen</button>'+html+'</div>';
+    host.querySelector('.close').onclick=()=>host.style.display='none';
+    host.onclick=(e)=>{ if(e.target===host) host.style.display='none'; };
+    return host;
+  }
+  function toast(msg){ const t=document.createElement('div'); t.textContent=msg; t.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--btn);color:var(--btn-fg);border:1px solid var(--border);border-radius:12px;padding:.6rem 1rem;z-index:2147483647'; document.body.appendChild(t); setTimeout(()=>t.remove(), 2200); }
+
+  window.jsqrReady.then(()=>{}).catch(()=>{});
+
+  function detectTypeFromFRN(frn){
+    if(!frn) return '';
+    const s=String(frn).toUpperCase();
+    const m = s.match(/\/\s*(\d{2})(?=[-\s/]|$)/);
+    if(m) return m[1];
+    if(/\bNEF\b/.test(s)) return '82';
+    if(/\bRTW\b/.test(s)) return '83';
+    if(/\bKTW\b/.test(s)) return '85';
+    return '';
+  }
+  function autofillVehicle(o){
+    const frnEl=document.getElementById('fv_frn');
+    const typEl=document.getElementById('fv_typ');
+    const kLEl=document.getElementById('fv_kl');
+    const kSEl=document.getElementById('fv_ks');
+    if(frnEl) frnEl.value = o.frn||'';
+    const typ = (o.typ||'').toString().toUpperCase() || detectTypeFromFRN(o.frn||'');
+    if(typEl) typEl.value = typ;
+    if(kLEl) kLEl.value = (o.kL??'0');
+    if(kSEl) kSEl.value = (o.kS??'0');
+  }
+
+  async function openQRScanner(){
+    const m = modal('<h3 style="margin:0 0 .6rem">QR-Code scannen</h3>\
+      <div style="display:grid;gap:.6rem">\
+        <video id="qr_video" autoplay playsinline style="width:100%;background:#000;border-radius:10px"></video>\
+        <div id="qr_msg" style="color:var(--muted)">Kamera wird geöffnet…</div>\
+        <div><button id="qr_stop" class="btn">Abbrechen</button></div>\
+      </div>');
+    const vid=m.querySelector('#qr_video'); const stop=m.querySelector('#qr_stop'); let stream;
+    try{ stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}}); vid.srcObject=stream; }catch(err){ m.querySelector('#qr_msg').textContent='Kamera nicht verfügbar: '+err.message; return; }
+    function end(){ try{ stream.getTracks().forEach(t=>t.stop()); }catch(_){} m.style.display='none'; }
+    stop.onclick=end;
+
+    let detector=null, useBarcode='BarcodeDetector' in window;
+    if(useBarcode){ try{ detector=new BarcodeDetector({formats:['qr_code']}); }catch(e){ useBarcode=false; } }
+    let useJsQR=false;
+    if(!useBarcode){
+      try{ await window.jsqrReady; useJsQR=!!window.jsQR; }catch(_){ useJsQR=false; }
+      if(!useJsQR){ m.querySelector('#qr_msg').textContent='QR-Fallback (jsQR) fehlt. Seite einmal online öffnen oder GitHub Actions Deploy abwarten.'; }
+    }
+    const canvas=document.createElement('canvas'); const ctx=canvas.getContext('2d');
+    async function tick(){
+      if(vid.readyState<2){ requestAnimationFrame(tick); return; }
+      try{
+        if(useBarcode && detector){
+          const codes=await detector.detect(vid);
+          if(codes && codes[0]?.rawValue){ onQR(codes[0].rawValue); end(); return; }
+        }else if(useJsQR){
+          canvas.width=vid.videoWidth; canvas.height=vid.videoHeight;
+          ctx.drawImage(vid,0,0,canvas.width,canvas.height);
+          const img=ctx.getImageData(0,0,canvas.width,canvas.height);
+          const res=window.jsQR(img.data, canvas.width, canvas.height);
+          if(res && res.data){ onQR(res.data); end(); return; }
+        }
+      }catch(e){ m.querySelector('#qr_msg').textContent='Scan-Fehler: '+(e?.message||e); }
+      requestAnimationFrame(tick);
+    }
+    tick();
+    function onQR(text){
+      try{ const obj=JSON.parse(text); autofillVehicle(obj); toast('QR erkannt und Formular befüllt.'); }
+      catch(_){ toast('QR erkannt: '+text); }
+    }
+  }
+
+  function translit(s){return String(s||'').replaceAll('ä','ae').replaceAll('Ä','Ae').replaceAll('ö','oe').replaceAll('Ö','Oe').replaceAll('ü','ue').replaceAll('Ü','Ue').replaceAll('ß','ss');}
+  async function brPDF(title,text){
+    try{
+      const safe = s=> translit(s).replace(/[\r\n]+/g,' ').replace(/[()]/g,'').replace(/[^ \x21-\x7E]/g,'?');
+      const wrap=(str,max)=>{ const out=[]; String(str||'').split(/\r?\n/).forEach(line=>{ let s=translit(line); while(s.length>max){ out.push(s.slice(0,max)); s=s.slice(max);} out.push(s); }); return out; };
+      const lines=wrap(text,95), margin=36, pageW=595, pageH=842, lineH=14, titleSize=16, textSize=11;
+      let y=pageH-margin-titleSize-6; let stream=`BT /F1 ${titleSize} Tf ${margin} ${y} Td (${safe(title)}) Tj ET\n`; y-=(titleSize+14);
+      const pages=[]; for(const L of lines){ const c=safe(L); if(y<margin+lineH){ pages.push(stream); stream=''; y=pageH-margin-lineH; } stream+=`BT /F1 ${textSize} Tf ${margin} ${y} Td (${c}) Tj ET\n`; y-=lineH; } pages.push(stream);
+      let pdf='%PDF-1.4\n'; const off=[]; const add=s=>{ off.push(pdf.length); pdf+=s; };
+      const N=pages.length, font=1, first=2, pagesObj=first+N, firstPage=pagesObj+1, catalog=firstPage+N;
+      add('1 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n');
+      const contents=[]; for(let i=0;i<N;i++){ const idx=first+i; const c=pages[i]; add(idx+' 0 obj\n<< /Length '+c.length+' >>\nstream\n'+c+'endstream\nendobj\n'); contents.push(idx); }
+      const kids=Array.from({length:N},(_,i)=>(firstPage+i)+' 0 R').join(' '); add(pagesObj+' 0 obj\n<< /Type /Pages /Kids [ '+kids+' ] /Count '+N+' >>\nendobj\n');
+      for(let i=0;i<N;i++){ const p=firstPage+i, cIdx=contents[i]; add(p+' 0 obj\n<< /Type /Page /Parent '+pagesObj+' 0 R /MediaBox [0 0 '+pageW+' '+pageH+'] /Resources << /Font << /F1 '+font+' 0 R >> >> /Contents '+cIdx+' 0 R >>\nendobj\n'); }
+      add(catalog+' 0 obj\n<< /Type /Catalog /Pages '+pagesObj+' 0 R >>\nendobj\n');
+      const xref=pdf.length; pdf+='xref\n0 '+(catalog+1)+'\n0000000000 65535 f \n'; off.forEach(o=>{ pdf+=String(o).padStart(10,'0')+' 00000 n \n'; });
+      pdf+='trailer\n<< /Size '+(catalog+1)+' /Root '+catalog+' 0 R >>\nstartxref\n'+xref+'\n%%EOF';
+      const filename=(String(title||'export').replace(/\s+/g,'_'))+'.pdf';
+      const blob=new Blob([pdf],{type:'application/pdf'});
+      if(navigator.canShare && navigator.share){ const file=new File([blob], filename, {type:'application/pdf'}); if(navigator.canShare({files:[file]})){ await navigator.share({files:[file], title: title||'PDF'}); return; } }
+      let url=''; try{ url=URL.createObjectURL(blob); const w=window.open(url,'_blank'); if(!w) location.href=url; setTimeout(()=>URL.revokeObjectURL(url), 30000); }
+      catch(_){ const data='data:application/pdf;base64,'+btoa(pdf); try{ const w=window.open(data,'_blank'); if(!w) location.href=data; }catch(__){ location.href=data; } }
+    }catch(err){ alert('PDF-Export fehlgeschlagen: '+(err?.message||err)); }
+  }
+  function exportSection(name){
+    const map={
+      'Lagemeldung': ['lm_abschnitt','lm_fs','lm_einh','lm_time','lm_text'],
+      'Abschlussbericht': ['ab_mass','ab_ergebnis','ab_bem'],
+      'Auftrag': ['au_von','au_an','au_text']
+    };
+    const ids=map[name]||[]; const lines=[];
+    ids.forEach(id=>{ const el=document.getElementById(id); if(!el) return; const lab=el.closest('div').querySelector('label'); const v=el.value||''; if(v.trim()) lines.push((lab?lab.textContent:'Feld')+': '+v); });
+    brPDF(name+' – '+new Date().toLocaleString(), lines.join('\n'));
+  }
+
+  document.getElementById('btn-scan').onclick=()=>openQRScanner();
+  document.getElementById('btn-gear').onclick=()=>{
+    const isDark = !!localStorage.getItem('br_dark');
+    const m=modal(`<h3 style="margin:0 0 .6rem">Einstellungen</h3>
+      <div style="display:grid;gap:.6rem">
+        <div><label><input type="checkbox" id="__dark"> Dark Mode</label></div>
+      </div>`);
+    const chk=m.querySelector('#__dark'); chk.checked=isDark;
+    chk.onchange=()=>{ if(chk.checked){ localStorage.setItem('br_dark','1'); applyTheme(true);} else { localStorage.removeItem('br_dark'); applyTheme(false);} };
+  };
+  document.getElementById('btn-pdf').onclick=()=>{
+    const m=modal(`<h3 style="margin:0 0 .6rem">PDF erzeugen</h3>
+      <div style="display:grid;gap:.6rem">
+        <button class="btn" data-name="Lagemeldung">Lagemeldung</button>
+        <button class="btn" data-name="Abschlussbericht">Abschlussbericht</button>
+        <button class="btn" data-name="Auftrag">Auftrag</button>
+      </div>`);
+    m.querySelectorAll('[data-name]').forEach(b=> b.onclick=(e)=>{ exportSection(e.currentTarget.getAttribute('data-name')); m.style.display='none'; });
+  };
+  document.querySelectorAll('.__pdf_btn').forEach(b=> b.onclick=()=>exportSection(b.getAttribute('data-section')));
+  applyTheme(!!localStorage.getItem('br_dark'));
+})();
+</script>
+</body>
+</html>
